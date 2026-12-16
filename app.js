@@ -640,9 +640,17 @@ function chartWorkspace() {
 
         </div>
 
-        <div id="chart-status" class="sub" style="margin-bottom:8px">
-            Waiting for chart data...
-        </div>
+       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin:12px 0">
+    <div id="chart-status" class="sub">
+        Waiting for chart data...
+    </div>
+
+    <div style="display:flex;gap:8px">
+        <button class="btn" id="expand-chart">
+            ⛶ Expand Chart
+        </button>
+    </div>
+</div>
 
         <div id="trade-pro-chart"
             style="width:100%;height:360px;min-height:300px">
