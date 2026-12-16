@@ -18,6 +18,102 @@ reports:{title:'Reports',render:()=>`<div class="grid two"><div class="card"><h3
 function metric(a,b,c){return `<div class="card"><div class="metric-label">${a}</div><div class="metric">${b}</div><div class="metric-foot">${c}</div></div>`}function smallCard(a,b,c){return `<div class="card"><div class="metric-label">${a}</div><div class="metric" style="font-size:19px">${b}</div><div class="metric-foot">${c}</div></div>`}function field(label,placeholder,type='text',id=''){return `<div class="field"><label>${label}</label>${type==='select'?`<select><option>${placeholder}</option></select>`:`<input ${id?`id="${id}"`:''} type="${type}" placeholder="${placeholder}" value="${['risk'].includes(id)?'1000':''}">`}</div>`}function conditions(arr){return `<div class="rule-list">${arr.map(x=>`<div class="rule"><span class="check">✓</span><span>${x}</span></div>`).join('')}</div>`}function indicatorPage(items,subtitle){return `<div class="card"><div class="sub">${subtitle}</div><div class="grid two" style="margin-top:12px">${items.map(x=>`<div class="score-row"><span>${x}</span><span class="pill">Waiting for feed</span></div>`).join('')}</div><div class="chart-placeholder" style="margin-top:15px"><b>INDICATOR CHARTS</b>Connect verified candle data to render calculations</div></div>`}
 function render(page){const p=pages[page]||pages.overview;document.getElementById('page-title').textContent=p.title;document.getElementById('page-content').innerHTML=p.render();document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const calc=document.getElementById('calc-trade');if(calc)calc.onclick=calculate;}
 document.getElementById('nav').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)render(b.dataset.page)});document.getElementById('theme-toggle').onclick=()=>document.body.classList.toggle('dark');function calculate(){const entry=+document.getElementById('entry').value,stop=+document.getElementById('stop').value,target=+document.getElementById('target').value,lot=+document.getElementById('lot').value,risk=+document.getElementById('risk').value;const out=document.getElementById('calc-result');if(!(entry>stop&&stop>0&&lot>0&&risk>0)){out.textContent='Enter valid entry, stop, lot size and risk. Entry must be above stop for a long option.';return}const perLot=(entry-stop)*lot,lots=Math.floor(risk/perLot);document.getElementById('lots').value=String(lots);out.textContent=lots?`Risk / lot ₹${perLot.toFixed(2)} · Max lots ${lots} · Planned risk ₹${(lots*perLot).toFixed(2)}${target>entry?` · Reward/risk ${((target-entry)/(entry-stop)).toFixed(2)}R`:''}`:`Risk / lot ₹${perLot.toFixed(2)} exceeds the selected risk cap. Skip; do not round up.`}render('overview');
+// ======================================
+// TRADE PRO - LIVE FYERS MARKET DATA
+// ======================================
+
+const FYERS_API = "https://trade-pro-api-eqyx.onrender.com";
+
+async function loadFyersQuotes() {
+    const status = document.querySelector(".market-status");
+
+    try {
+        const response = await fetch(`${FYERS_API}/market/quotes`);
+
+        if (!response.ok) {
+            throw new Error("FYERS connection unavailable");
+        }
+
+        const result = await response.json();
+
+        if (result.market_data?.s !== "ok") {
+            throw new Error("Invalid market data");
+        }
+
+        const quotes = result.market_data.d;
+
+        quotes.forEach(item => {
+            const symbol = item.n;
+            const data = item.v;
+
+            let indexName = "";
+
+            if (symbol === "NSE:NIFTY50-INDEX") {
+                indexName = "NIFTY 50";
+            }
+
+            if (symbol === "BSE:SENSEX-INDEX") {
+                indexName = "SENSEX";
+            }
+
+            if (!indexName) return;
+
+            document.querySelectorAll(".index-row").forEach(row => {
+                const name = row.querySelector(".index-name");
+
+                if (!name || name.firstChild.textContent.trim() !== indexName) {
+                    return;
+                }
+
+                const value = row.querySelector(".index-val");
+
+                const changeClass = data.ch >= 0 ? "positive" : "negative";
+
+                value.innerHTML = `
+                    ${data.lp.toLocaleString("en-IN", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2
+                    })}
+                    <div class="index-change ${changeClass}">
+                        ${data.ch >= 0 ? "+" : ""}${data.ch.toFixed(2)}
+                        (${data.chp.toFixed(2)}%)
+                    </div>
+                `;
+
+                const detail = name.querySelector(".index-change");
+
+                if (detail) {
+                    detail.textContent = "FYERS · Live quote";
+                }
+            });
+        });
+
+        if (status) {
+            status.innerHTML = "<i></i> Market data: FYERS LIVE";
+        }
+
+        document.querySelectorAll(".notice").forEach(notice => {
+            notice.innerHTML = `
+                <strong>FYERS LIVE</strong>
+                NIFTY 50 and SENSEX quotes connected.
+                Other indicators require their respective data feeds.
+            `;
+        });
+
+    } catch (error) {
+        console.error("FYERS:", error);
+
+        if (status) {
+            status.innerHTML = "<i></i> Market data: CONNECTION ERROR";
+        }
+    }
+}
+
+// Initial market data load
+loadFyersQuotes();
+
+// Refresh every 10 seconds
+setInterval(loadFyersQuotes, 10000);
 const TRADE_PRO_API = "https://trade-pro-api-eqyx.onrender.com";
 
 async function loadIndexQuotes() {
