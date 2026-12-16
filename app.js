@@ -1,5 +1,6 @@
 // ======================================================
-// TRADE PRO v1.5.0
+// TRADE PRO v1.6.0
+// TECHNICAL INTELLIGENCE ENGINE
 // FYERS HISTORICAL CHART + MARKET INTELLIGENCE
 // ======================================================
 
@@ -10,12 +11,18 @@ const CHART_LIBRARY_URL =
 
 let chartLibraryPromise = null;
 let activeChart = null;
+let chartResizeObserver = null;
+let chartRequestId = 0;
+
 let candleSeries = null;
 let ema9Series = null;
 let ema20Series = null;
 let ema50Series = null;
-let chartResizeObserver = null;
-let chartRequestId = 0;
+let ema200Series = null;
+let supertrendSeries = null;
+let bbUpperSeries = null;
+let bbMiddleSeries = null;
+let bbLowerSeries = null;
 
 let selectedSymbol = "NSE:NIFTY50-INDEX";
 let selectedTimeframe = "15m";
@@ -28,6 +35,22 @@ const TIMEFRAMES = [
 const INSTRUMENTS = {
     "NIFTY 50": "NSE:NIFTY50-INDEX",
     "SENSEX": "BSE:SENSEX-INDEX"
+};
+
+const INDICATOR_CONFIG = {
+    ema: [9, 20, 50, 200],
+    rsi: 14,
+    macd: [12, 26, 9],
+    adx: 14,
+    supertrend: {
+        period: 10,
+        multiplier: 3
+    },
+    bollinger: {
+        period: 20,
+        multiplier: 2
+    },
+    atr: 14
 };
 
 // ======================================================
@@ -106,14 +129,14 @@ title: "Market Intelligence",
 
 render: () => `
 <div class="grid three">
-${smallCard("Directional lean", "NEUTRAL", "No live evidence available")}
-${smallCard("Trend strength", "—", "ADX pending data")}
-${smallCard("Signal alignment", "0 / 8", "Scorecard not calculated")}
+${smallCard("Directional lean", "NEUTRAL", "No complete live evidence")}
+${smallCard("Trend strength", "—", "ADX calculation available in Technical")}
+${smallCard("Signal alignment", "—", "Combined scorecard pending")}
 </div>
 
 <div class="section-head">
 <h2>Multi-factor bias scorecard</h2>
-<span class="pill amber">Requires live data</span>
+<span class="pill amber">Requires additional live data</span>
 </div>
 
 <div class="card">
@@ -135,8 +158,8 @@ ${[
 `).join("")}
 
 <p class="sub">
-Directional conclusions will require verified market data.
-No score will be generated from placeholders.
+Directional conclusions require verified market data.
+Technical indicators alone will not generate a trade signal.
 </p>
 
 </div>
@@ -148,36 +171,23 @@ title: "Technical Analysis",
 
 render: () => `
 <div class="card">
-<h3>Technical Chart Workspace</h3>
+<h3>Technical Intelligence Workspace</h3>
 
 ${chartWorkspace()}
 
 <div class="section-head">
-<h2>Technical Indicators</h2>
+<h2>Technical Indicator Summary</h2>
+<span class="pill blue">Calculated from FYERS candles</span>
 </div>
 
-<div class="grid two">
-
-${[
-"EMA 9",
-"EMA 20",
-"EMA 50",
-"EMA 200",
-"RSI 14",
-"MACD",
-"ADX",
-"Supertrend",
-"VWAP",
-"Bollinger Bands",
-"ATR",
-"CPR"
-].map(x => `
-<div class="score-row">
-<span>${x}</span>
-<span class="pill">Calculation pending / feed dependent</span>
+<div id="technical-summary">
+<div class="empty">Waiting for historical candle calculations...</div>
 </div>
-`).join("")}
 
+<div class="notice" style="margin-top:15px">
+ADX measures trend strength, not direction.
+VWAP requires liquid futures data and is not calculated
+from spot-index candles.
 </div>
 
 </div>
@@ -624,6 +634,9 @@ function chartWorkspace() {
             <label><input type="checkbox" id="show-ema9" checked> EMA 9</label>
             <label><input type="checkbox" id="show-ema20" checked> EMA 20</label>
             <label><input type="checkbox" id="show-ema50" checked> EMA 50</label>
+            <label><input type="checkbox" id="show-ema200" checked> EMA 200</label>
+            <label><input type="checkbox" id="show-supertrend" checked> Supertrend</label>
+            <label><input type="checkbox" id="show-bollinger"> Bollinger Bands</label>
 
         </div>
 
@@ -635,20 +648,29 @@ function chartWorkspace() {
             style="width:100%;height:360px;min-height:300px">
         </div>
 
-        <div class="grid two" style="margin-top:12px">
+        <div class="grid four" style="margin-top:12px">
 
-            <div class="card">
-                <div class="metric-label">RSI 14</div>
-                <div class="metric" id="chart-rsi">—</div>
-                <div class="metric-foot" id="chart-rsi-status">Waiting for candles</div>
+            ${indicatorMetric("RSI 14", "chart-rsi", "chart-rsi-status")}
+            ${indicatorMetric("MACD", "chart-macd", "chart-macd-status")}
+            ${indicatorMetric("ADX 14", "chart-adx", "chart-adx-status")}
+            ${indicatorMetric("ATR 14", "chart-atr", "chart-atr-status")}
+
+        </div>
+
+        <div class="grid four" style="margin-top:10px">
+
+            ${indicatorMetric("EMA 200", "chart-ema200", "chart-ema200-status")}
+            ${indicatorMetric("Supertrend", "chart-supertrend", "chart-supertrend-status")}
+            ${indicatorMetric("Bollinger Bands", "chart-bb", "chart-bb-status")}
+            ${indicatorMetric("DI Direction", "chart-di", "chart-di-status")}
+
+        </div>
+
+        <div class="card" style="margin-top:12px">
+            <h3>Technical interpretation</h3>
+            <div id="chart-interpretation" class="sub">
+                Waiting for indicator calculations...
             </div>
-
-            <div class="card">
-                <div class="metric-label">MACD</div>
-                <div class="metric" id="chart-macd">—</div>
-                <div class="metric-foot" id="chart-macd-status">Waiting for candles</div>
-            </div>
-
         </div>
 
         <div class="sub" style="margin-top:10px">
@@ -667,6 +689,15 @@ function chartWorkspace() {
 
     </div>
     `;
+}
+
+function indicatorMetric(title, id, statusId) {
+    return `
+    <div class="card">
+        <div class="metric-label">${title}</div>
+        <div class="metric" id="${id}">—</div>
+        <div class="metric-foot" id="${statusId}">Waiting for candles</div>
+    </div>`;
 }
 
 // ======================================================
@@ -736,43 +767,55 @@ function normalizeCandleTime(value) {
 
 // ======================================================
 // EMA CALCULATION
+// SMA INITIALIZATION
 // ======================================================
 
 function calculateEMA(data, period) {
 
-    if (data.length < period) {
+    if (!data || data.length < period) {
         return [];
     }
 
     const multiplier = 2 / (period + 1);
 
-    let ema = data[0].close;
+    let sum = 0;
 
-    return data.map((candle, index) => {
+    for (let i = 0; i < period; i++) {
+        sum += data[i].close;
+    }
 
-        if (index === 0) {
-            ema = candle.close;
-        } else {
-            ema =
-                (candle.close - ema) * multiplier + ema;
-        }
+    let ema = sum / period;
 
-        return {
-            time: candle.time,
-            value: ema
-        };
+    const output = [];
 
+    output.push({
+        time: data[period - 1].time,
+        value: ema
     });
+
+    for (let i = period; i < data.length; i++) {
+
+        ema =
+            (data[i].close - ema) * multiplier + ema;
+
+        output.push({
+            time: data[i].time,
+            value: ema
+        });
+    }
+
+    return output;
 }
 
 // ======================================================
 // RSI CALCULATION
+// WILDER SMOOTHING
 // ======================================================
 
-function calculateRSI(data, period = 14) {
+function calculateRSISeries(data, period = 14) {
 
     if (data.length <= period) {
-        return null;
+        return [];
     }
 
     let gains = 0;
@@ -783,15 +826,30 @@ function calculateRSI(data, period = 14) {
         const change =
             data[i].close - data[i - 1].close;
 
-        if (change > 0) {
-            gains += change;
-        } else {
-            losses += Math.abs(change);
-        }
+        gains += Math.max(change, 0);
+        losses += Math.max(-change, 0);
     }
 
     let averageGain = gains / period;
     let averageLoss = losses / period;
+
+    const output = [];
+
+    function getRSI() {
+
+        if (averageLoss === 0) {
+            return averageGain === 0 ? 50 : 100;
+        }
+
+        const rs = averageGain / averageLoss;
+
+        return 100 - (100 / (1 + rs));
+    }
+
+    output.push({
+        time: data[period].time,
+        value: getRSI()
+    });
 
     for (let i = period + 1; i < data.length; i++) {
 
@@ -806,15 +864,23 @@ function calculateRSI(data, period = 14) {
 
         averageLoss =
             (averageLoss * (period - 1) + loss) / period;
+
+        output.push({
+            time: data[i].time,
+            value: getRSI()
+        });
     }
 
-    if (averageLoss === 0) {
-        return 100;
-    }
+    return output;
+}
 
-    const rs = averageGain / averageLoss;
+function calculateRSI(data, period = 14) {
 
-    return 100 - (100 / (1 + rs));
+    const values = calculateRSISeries(data, period);
+
+    return values.length
+        ? values[values.length - 1].value
+        : null;
 }
 
 // ======================================================
@@ -823,44 +889,442 @@ function calculateRSI(data, period = 14) {
 
 function calculateMACD(data) {
 
-    if (data.length < 35) {
+    const fastPeriod = 12;
+    const slowPeriod = 26;
+    const signalPeriod = 9;
+
+    if (data.length < slowPeriod + signalPeriod) {
         return null;
     }
 
-    const ema12 = calculateEMA(data, 12);
-    const ema26 = calculateEMA(data, 26);
+    const fastEMA = calculateEMA(data, fastPeriod);
+    const slowEMA = calculateEMA(data, slowPeriod);
+
+    const fastMap = new Map(
+        fastEMA.map(x => [x.time, x.value])
+    );
 
     const macdValues = [];
 
-    for (let i = 0; i < data.length; i++) {
+    slowEMA.forEach(item => {
 
-        if (!ema26[i]) continue;
+        if (!fastMap.has(item.time)) return;
 
         macdValues.push({
-            time: data[i].time,
-            close: ema12[i].value - ema26[i].value
+            time: item.time,
+            value: fastMap.get(item.time) - item.value
         });
+
+    });
+
+    if (macdValues.length < signalPeriod) {
+        return null;
     }
 
     const signalInput = macdValues.map(x => ({
         time: x.time,
-        close: x.close
+        close: x.value
     }));
 
-    const signal = calculateEMA(signalInput, 9);
+    const signal = calculateEMA(signalInput, signalPeriod);
 
     if (!signal.length) return null;
 
-    const lastMACD =
-        macdValues[macdValues.length - 1].close;
+    const signalMap = new Map(
+        signal.map(x => [x.time, x.value])
+    );
 
-    const lastSignal =
-        signal[signal.length - 1].value;
+    const latest = macdValues[macdValues.length - 1];
+
+    const latestSignal = signalMap.get(latest.time);
+
+    if (latestSignal === undefined) return null;
 
     return {
-        macd: lastMACD,
-        signal: lastSignal,
-        histogram: lastMACD - lastSignal
+        macd: latest.value,
+        signal: latestSignal,
+        histogram: latest.value - latestSignal
+    };
+}
+
+// ======================================================
+// TRUE RANGE AND ATR
+// ======================================================
+
+function calculateTrueRange(data) {
+
+    const output = [];
+
+    for (let i = 1; i < data.length; i++) {
+
+        const current = data[i];
+        const previous = data[i - 1];
+
+        const tr = Math.max(
+            current.high - current.low,
+            Math.abs(current.high - previous.close),
+            Math.abs(current.low - previous.close)
+        );
+
+        output.push({
+            time: current.time,
+            value: tr
+        });
+    }
+
+    return output;
+}
+
+function calculateATRSeries(data, period = 14) {
+
+    const tr = calculateTrueRange(data);
+
+    if (tr.length < period) {
+        return [];
+    }
+
+    let total = 0;
+
+    for (let i = 0; i < period; i++) {
+        total += tr[i].value;
+    }
+
+    let atr = total / period;
+
+    const output = [{
+        time: tr[period - 1].time,
+        value: atr
+    }];
+
+    for (let i = period; i < tr.length; i++) {
+
+        atr =
+            ((atr * (period - 1)) + tr[i].value) / period;
+
+        output.push({
+            time: tr[i].time,
+            value: atr
+        });
+    }
+
+    return output;
+}
+
+function calculateATR(data, period = 14) {
+
+    const values = calculateATRSeries(data, period);
+
+    return values.length
+        ? values[values.length - 1].value
+        : null;
+}
+
+// ======================================================
+// ADX + DI CALCULATION
+// WILDER SMOOTHING
+// ======================================================
+
+function calculateADX(data, period = 14) {
+
+    if (data.length < (period * 2 + 1)) {
+        return null;
+    }
+
+    const tr = [];
+    const plusDM = [];
+    const minusDM = [];
+
+    for (let i = 1; i < data.length; i++) {
+
+        const current = data[i];
+        const previous = data[i - 1];
+
+        const upMove =
+            current.high - previous.high;
+
+        const downMove =
+            previous.low - current.low;
+
+        plusDM.push(
+            upMove > downMove && upMove > 0
+                ? upMove
+                : 0
+        );
+
+        minusDM.push(
+            downMove > upMove && downMove > 0
+                ? downMove
+                : 0
+        );
+
+        tr.push(Math.max(
+            current.high - current.low,
+            Math.abs(current.high - previous.close),
+            Math.abs(current.low - previous.close)
+        ));
+    }
+
+    let smoothTR = 0;
+    let smoothPlus = 0;
+    let smoothMinus = 0;
+
+    for (let i = 0; i < period; i++) {
+        smoothTR += tr[i];
+        smoothPlus += plusDM[i];
+        smoothMinus += minusDM[i];
+    }
+
+    const dxValues = [];
+
+    function calculateDI() {
+
+        if (smoothTR === 0) {
+            return {
+                plusDI: 0,
+                minusDI: 0
+            };
+        }
+
+        return {
+            plusDI: 100 * smoothPlus / smoothTR,
+            minusDI: 100 * smoothMinus / smoothTR
+        };
+    }
+
+    let di = calculateDI();
+
+    dxValues.push({
+        time: data[period].time,
+        plusDI: di.plusDI,
+        minusDI: di.minusDI,
+        dx: di.plusDI + di.minusDI === 0
+            ? 0
+            : 100 * Math.abs(di.plusDI - di.minusDI) /
+              (di.plusDI + di.minusDI)
+    });
+
+    for (let i = period; i < tr.length; i++) {
+
+        smoothTR =
+            smoothTR - smoothTR / period + tr[i];
+
+        smoothPlus =
+            smoothPlus - smoothPlus / period + plusDM[i];
+
+        smoothMinus =
+            smoothMinus - smoothMinus / period + minusDM[i];
+
+        di = calculateDI();
+
+        const denominator =
+            di.plusDI + di.minusDI;
+
+        const dx = denominator === 0
+            ? 0
+            : 100 * Math.abs(di.plusDI - di.minusDI) /
+              denominator;
+
+        dxValues.push({
+            time: data[i + 1].time,
+            plusDI: di.plusDI,
+            minusDI: di.minusDI,
+            dx
+        });
+    }
+
+    if (dxValues.length < period) {
+        return null;
+    }
+
+    let adx = 0;
+
+    for (let i = 0; i < period; i++) {
+        adx += dxValues[i].dx;
+    }
+
+    adx /= period;
+
+    const output = [];
+
+    output.push({
+        time: dxValues[period - 1].time,
+        adx,
+        plusDI: dxValues[period - 1].plusDI,
+        minusDI: dxValues[period - 1].minusDI
+    });
+
+    for (let i = period; i < dxValues.length; i++) {
+
+        adx =
+            ((adx * (period - 1)) + dxValues[i].dx) / period;
+
+        output.push({
+            time: dxValues[i].time,
+            adx,
+            plusDI: dxValues[i].plusDI,
+            minusDI: dxValues[i].minusDI
+        });
+    }
+
+    return output.length
+        ? output[output.length - 1]
+        : null;
+}
+
+// ======================================================
+// BOLLINGER BANDS
+// ======================================================
+
+function calculateBollinger(data, period = 20, multiplier = 2) {
+
+    if (data.length < period) {
+        return [];
+    }
+
+    const output = [];
+
+    for (let i = period - 1; i < data.length; i++) {
+
+        const window = data.slice(i - period + 1, i + 1);
+
+        const mean =
+            window.reduce((sum, x) => sum + x.close, 0) / period;
+
+        const variance =
+            window.reduce(
+                (sum, x) => sum + Math.pow(x.close - mean, 2),
+                0
+            ) / period;
+
+        const standardDeviation = Math.sqrt(variance);
+
+        output.push({
+            time: data[i].time,
+            middle: mean,
+            upper: mean + multiplier * standardDeviation,
+            lower: mean - multiplier * standardDeviation
+        });
+    }
+
+    return output;
+}
+
+// ======================================================
+// SUPERTREND
+// ATR PERIOD 10 / MULTIPLIER 3
+// ======================================================
+
+function calculateSupertrend(data, period = 10, multiplier = 3) {
+
+    const atrValues = calculateATRSeries(data, period);
+
+    if (!atrValues.length) {
+        return [];
+    }
+
+    const atrMap = new Map(
+        atrValues.map(x => [x.time, x.value])
+    );
+
+    let finalUpper = null;
+    let finalLower = null;
+    let previousTrend = 1;
+
+    const output = [];
+
+    for (const candle of data) {
+
+        const atr = atrMap.get(candle.time);
+
+        if (atr === undefined) continue;
+
+        const midpoint = (candle.high + candle.low) / 2;
+
+        const basicUpper = midpoint + multiplier * atr;
+        const basicLower = midpoint - multiplier * atr;
+
+        const currentIndex = output.length;
+
+        let upper = basicUpper;
+        let lower = basicLower;
+        let trend = previousTrend;
+
+        if (finalUpper !== null && finalLower !== null) {
+
+            const previousClose =
+                data.find(x => x.time === output[currentIndex - 1]?.time)?.close;
+
+            if (previousClose !== undefined) {
+
+                upper =
+                    basicUpper < finalUpper || previousClose > finalUpper
+                    ? basicUpper
+                    : finalUpper;
+
+                lower =
+                    basicLower > finalLower || previousClose < finalLower
+                    ? basicLower
+                    : finalLower;
+
+                if (previousTrend === -1 && candle.close > upper) {
+                    trend = 1;
+                } else if (
+                    previousTrend === 1 &&
+                    candle.close < lower
+                ) {
+                    trend = -1;
+                }
+            }
+        }
+
+        const value = trend === 1 ? lower : upper;
+
+        output.push({
+            time: candle.time,
+            value,
+            trend
+        });
+
+        finalUpper = upper;
+        finalLower = lower;
+        previousTrend = trend;
+    }
+
+    return output;
+}
+
+// ======================================================
+// INDICATOR CALCULATION BUNDLE
+// ======================================================
+
+function calculateAllIndicators(candles) {
+
+    return {
+        ema9: calculateEMA(candles, 9),
+        ema20: calculateEMA(candles, 20),
+        ema50: calculateEMA(candles, 50),
+        ema200: calculateEMA(candles, 200),
+
+        rsi: calculateRSI(candles, 14),
+        rsiSeries: calculateRSISeries(candles, 14),
+
+        macd: calculateMACD(candles),
+
+        adx: calculateADX(candles, 14),
+
+        atr: calculateATR(candles, 14),
+
+        supertrend: calculateSupertrend(
+            candles,
+            INDICATOR_CONFIG.supertrend.period,
+            INDICATOR_CONFIG.supertrend.multiplier
+        ),
+
+        bollinger: calculateBollinger(
+            candles,
+            INDICATOR_CONFIG.bollinger.period,
+            INDICATOR_CONFIG.bollinger.multiplier
+        )
     };
 }
 
@@ -896,7 +1360,7 @@ async function loadHistoricalChart() {
         if (requestId !== chartRequestId) return;
 
         const days =
-            ["1D", "1W"].includes(selectedTimeframe) ? 180 : 5;
+            ["1D", "1W"].includes(selectedTimeframe) ? 180 : 30;
 
         const url =
             `${TRADE_PRO_API}/market/history` +
@@ -924,43 +1388,57 @@ async function loadHistoricalChart() {
 
         const rawCandles = result.candles || [];
 
-        const candles = rawCandles
-            .map(c => {
+        const candleMap = new Map();
 
-                const time = normalizeCandleTime(c.time);
+        rawCandles.forEach(c => {
 
-                return {
-                    time,
-                    open: Number(c.open),
-                    high: Number(c.high),
-                    low: Number(c.low),
-                    close: Number(c.close),
-                    volume: Number(c.volume || 0)
-                };
+            const time = normalizeCandleTime(c.time);
 
-            })
-            .filter(c =>
-                c.time &&
-                Number.isFinite(c.open) &&
-                Number.isFinite(c.high) &&
-                Number.isFinite(c.low) &&
-                Number.isFinite(c.close)
-            )
-            .sort((a, b) => a.time - b.time)
-            .filter((c, i, arr) =>
-                i === 0 || c.time !== arr[i - 1].time
-            );
+            const candle = {
+                time,
+                open: Number(c.open),
+                high: Number(c.high),
+                low: Number(c.low),
+                close: Number(c.close),
+                volume: Number(c.volume || 0)
+            };
+
+            if (
+                time &&
+                Number.isFinite(candle.open) &&
+                Number.isFinite(candle.high) &&
+                Number.isFinite(candle.low) &&
+                Number.isFinite(candle.close) &&
+                candle.high >= candle.low
+            ) {
+                candleMap.set(time, candle);
+            }
+
+        });
+
+        const candles = Array.from(candleMap.values())
+            .sort((a, b) => a.time - b.time);
 
         if (!candles.length) {
             throw new Error("No valid historical candles returned");
         }
 
-        createOrUpdateChart(container, candles);
+        const indicators =
+            calculateAllIndicators(candles);
+
+        if (requestId !== chartRequestId) return;
+
+        createOrUpdateChart(container, candles, indicators);
+
+        const timestamp =
+            result.timestamp_utc
+            ? new Date(result.timestamp_utc).toLocaleString("en-IN")
+            : "Timestamp unavailable";
 
         status.textContent =
-            `FYERS HISTORICAL DATA · ${candles.length} candles · ${selectedSymbol} · ${selectedTimeframe}`;
+            `FYERS HISTORICAL DATA · ${candles.length} candles · ${selectedSymbol} · ${selectedTimeframe} · Retrieved ${timestamp}`;
 
-        updateIndicatorValues(candles);
+        updateIndicatorValues(candles, indicators);
 
     } catch (error) {
 
@@ -977,14 +1455,12 @@ async function loadHistoricalChart() {
 // CREATE / UPDATE CHART
 // ======================================================
 
-function createOrUpdateChart(container, candles) {
+function createOrUpdateChart(container, candles, indicators) {
 
     const LC = window.LightweightCharts;
 
     if (activeChart) {
-
         activeChart.remove();
-
         activeChart = null;
     }
 
@@ -1044,39 +1520,49 @@ function createOrUpdateChart(container, candles) {
 
     candleSeries.setData(candles);
 
-    ema9Series = activeChart.addSeries(
-        LC.LineSeries,
-        {
-            color: "#2563eb",
-            lineWidth: 2,
-            priceLineVisible: false,
-            lastValueVisible: true
-        }
+    ema9Series = addLineSeries("#2563eb", 2);
+    ema20Series = addLineSeries("#d97706", 2);
+    ema50Series = addLineSeries("#9333ea", 2);
+    ema200Series = addLineSeries("#0f766e", 2);
+
+    supertrendSeries = addLineSeries("#16a34a", 2);
+
+    bbUpperSeries = addLineSeries("#94a3b8", 1);
+    bbMiddleSeries = addLineSeries("#64748b", 1);
+    bbLowerSeries = addLineSeries("#94a3b8", 1);
+
+    ema9Series.setData(indicators.ema9);
+    ema20Series.setData(indicators.ema20);
+    ema50Series.setData(indicators.ema50);
+    ema200Series.setData(indicators.ema200);
+
+    supertrendSeries.setData(
+        indicators.supertrend.map(x => ({
+            time: x.time,
+            value: x.value
+        }))
     );
 
-    ema20Series = activeChart.addSeries(
-        LC.LineSeries,
-        {
-            color: "#d97706",
-            lineWidth: 2,
-            priceLineVisible: false,
-            lastValueVisible: true
-        }
+    bbUpperSeries.setData(
+        indicators.bollinger.map(x => ({
+            time: x.time,
+            value: x.upper
+        }))
     );
 
-    ema50Series = activeChart.addSeries(
-        LC.LineSeries,
-        {
-            color: "#9333ea",
-            lineWidth: 2,
-            priceLineVisible: false,
-            lastValueVisible: true
-        }
+    bbMiddleSeries.setData(
+        indicators.bollinger.map(x => ({
+            time: x.time,
+            value: x.middle
+        }))
     );
 
-    ema9Series.setData(calculateEMA(candles, 9));
-    ema20Series.setData(calculateEMA(candles, 20));
-    ema50Series.setData(calculateEMA(candles, 50));
+    bbLowerSeries.setData(
+        indicators.bollinger.map(x => ({
+            time: x.time,
+            value: x.lower
+        }))
+    );
 
     activeChart.timeScale().fitContent();
 
@@ -1098,91 +1584,310 @@ function createOrUpdateChart(container, candles) {
     updateEMAVisibility();
 }
 
+function addLineSeries(color, width) {
+
+    return activeChart.addSeries(
+        window.LightweightCharts.LineSeries,
+        {
+            color,
+            lineWidth: width,
+            priceLineVisible: false,
+            lastValueVisible: true
+        }
+    );
+}
+
 // ======================================================
-// EMA VISIBILITY
+// CHART VISIBILITY
 // ======================================================
 
 function updateEMAVisibility() {
 
     if (!activeChart) return;
 
-    const show9 =
-        document.getElementById("show-ema9")?.checked ?? true;
+    const visibility = {
+        ema9Series: "show-ema9",
+        ema20Series: "show-ema20",
+        ema50Series: "show-ema50",
+        ema200Series: "show-ema200",
+        supertrendSeries: "show-supertrend"
+    };
 
-    const show20 =
-        document.getElementById("show-ema20")?.checked ?? true;
+    Object.entries(visibility).forEach(([seriesName, id]) => {
 
-    const show50 =
-        document.getElementById("show-ema50")?.checked ?? true;
+        const checkbox =
+            document.getElementById(id);
 
-    if (ema9Series) {
-        ema9Series.applyOptions({
-            visible: show9
+        const series = {
+            ema9Series,
+            ema20Series,
+            ema50Series,
+            ema200Series,
+            supertrendSeries
+        }[seriesName];
+
+        if (series && checkbox) {
+            series.applyOptions({
+                visible: checkbox.checked
+            });
+        }
+
+    });
+
+    const showBB =
+        document.getElementById("show-bollinger")?.checked ?? false;
+
+    [bbUpperSeries, bbMiddleSeries, bbLowerSeries]
+        .forEach(series => {
+
+            if (series) {
+                series.applyOptions({
+                    visible: showBB
+                });
+            }
+
         });
-    }
-
-    if (ema20Series) {
-        ema20Series.applyOptions({
-            visible: show20
-        });
-    }
-
-    if (ema50Series) {
-        ema50Series.applyOptions({
-            visible: show50
-        });
-    }
 }
 
 // ======================================================
-// INDICATOR VALUES
+// INDICATOR DISPLAY
 // ======================================================
 
-function updateIndicatorValues(candles) {
+function setMetric(id, statusId, value, status) {
 
-    const rsi = calculateRSI(candles, 14);
+    const element = document.getElementById(id);
+    const detail = document.getElementById(statusId);
 
-    const rsiElement =
-        document.getElementById("chart-rsi");
+    if (element) {
+        element.textContent = value;
+    }
 
-    const rsiStatus =
-        document.getElementById("chart-rsi-status");
+    if (detail) {
+        detail.textContent = status;
+    }
+}
 
-    if (rsiElement) {
+function updateIndicatorValues(candles, indicators) {
 
-        rsiElement.textContent =
-            rsi === null ? "—" : rsi.toFixed(2);
+    const latest = candles[candles.length - 1];
 
-        if (rsiStatus && rsi !== null) {
+    // RSI
 
-            rsiStatus.textContent =
-                rsi >= 70
-                ? "Overbought zone"
+    const rsi = indicators.rsi;
+
+    setMetric(
+        "chart-rsi",
+        "chart-rsi-status",
+        rsi === null ? "—" : rsi.toFixed(2),
+        rsi === null
+            ? "Insufficient history"
+            : rsi >= 70
+            ? "Overbought zone"
+            : rsi <= 30
+            ? "Oversold zone"
+            : "Neutral zone"
+    );
+
+    // MACD
+
+    const macd = indicators.macd;
+
+    setMetric(
+        "chart-macd",
+        "chart-macd-status",
+        macd ? macd.macd.toFixed(2) : "—",
+        macd
+            ? `Signal ${macd.signal.toFixed(2)} · Histogram ${macd.histogram.toFixed(2)}`
+            : "Insufficient history"
+    );
+
+    // ADX
+
+    const adx = indicators.adx;
+
+    setMetric(
+        "chart-adx",
+        "chart-adx-status",
+        adx ? adx.adx.toFixed(2) : "—",
+        adx
+            ? adx.adx >= 25
+                ? "Strong trend strength"
+                : "Weak / developing trend"
+            : "Insufficient history"
+    );
+
+    // ATR
+
+    const atr = indicators.atr;
+
+    setMetric(
+        "chart-atr",
+        "chart-atr-status",
+        atr === null ? "—" : atr.toFixed(2),
+        atr === null
+            ? "Insufficient history"
+            : "Price volatility"
+    );
+
+    // EMA 200
+
+    const ema200 =
+        indicators.ema200.length
+        ? indicators.ema200[indicators.ema200.length - 1].value
+        : null;
+
+    setMetric(
+        "chart-ema200",
+        "chart-ema200-status",
+        ema200 === null ? "—" : ema200.toFixed(2),
+        ema200 === null
+            ? "Insufficient history"
+            : latest.close > ema200
+                ? "Price above EMA 200"
+                : "Price below EMA 200"
+    );
+
+    // Supertrend
+
+    const st =
+        indicators.supertrend.length
+        ? indicators.supertrend[indicators.supertrend.length - 1]
+        : null;
+
+    setMetric(
+        "chart-supertrend",
+        "chart-supertrend-status",
+        st ? st.value.toFixed(2) : "—",
+        st
+            ? st.trend === 1
+                ? "Bullish trend"
+                : "Bearish trend"
+            : "Insufficient history"
+    );
+
+    // Bollinger Bands
+
+    const bb =
+        indicators.bollinger.length
+        ? indicators.bollinger[indicators.bollinger.length - 1]
+        : null;
+
+    setMetric(
+        "chart-bb",
+        "chart-bb-status",
+        bb ? bb.middle.toFixed(2) : "—",
+        bb
+            ? `Upper ${bb.upper.toFixed(2)} · Lower ${bb.lower.toFixed(2)}`
+            : "Insufficient history"
+    );
+
+    // Directional indicators
+
+    setMetric(
+        "chart-di",
+        "chart-di-status",
+        adx
+            ? adx.plusDI > adx.minusDI
+                ? "+DI leads"
+                : adx.minusDI > adx.plusDI
+                    ? "−DI leads"
+                    : "Balanced"
+            : "—",
+        adx
+            ? `+DI ${adx.plusDI.toFixed(2)} · −DI ${adx.minusDI.toFixed(2)}`
+            : "Insufficient history"
+    );
+
+    updateTechnicalSummary(candles, indicators);
+}
+
+// ======================================================
+// TECHNICAL INTERPRETATION
+// ======================================================
+
+function updateTechnicalSummary(candles, indicators) {
+
+    const container =
+        document.getElementById("technical-summary");
+
+    if (!container) return;
+
+    const latest =
+        candles[candles.length - 1];
+
+    const ema = indicators.ema200.length
+        ? indicators.ema200[indicators.ema200.length - 1].value
+        : null;
+
+    const adx = indicators.adx;
+    const st = indicators.supertrend.length
+        ? indicators.supertrend[indicators.supertrend.length - 1]
+        : null;
+
+    const macd = indicators.macd;
+    const rsi = indicators.rsi;
+
+    const rows = [];
+
+    if (ema !== null) {
+        rows.push([
+            "EMA 200",
+            latest.close > ema ? "Bullish price position" : "Bearish price position"
+        ]);
+    }
+
+    if (rsi !== null) {
+        rows.push([
+            "RSI 14",
+            rsi >= 70
+                ? "Overbought"
                 : rsi <= 30
-                ? "Oversold zone"
-                : "Neutral zone";
-        }
+                    ? "Oversold"
+                    : "Neutral"
+        ]);
     }
 
-    const macd = calculateMACD(candles);
-
-    const macdElement =
-        document.getElementById("chart-macd");
-
-    const macdStatus =
-        document.getElementById("chart-macd-status");
-
-    if (macdElement) {
-
-        macdElement.textContent =
-            macd ? macd.macd.toFixed(2) : "—";
-
-        if (macdStatus && macd) {
-
-            macdStatus.textContent =
-                `Signal ${macd.signal.toFixed(2)} · Histogram ${macd.histogram.toFixed(2)}`;
-        }
+    if (macd) {
+        rows.push([
+            "MACD",
+            macd.histogram > 0
+                ? "Positive momentum"
+                : macd.histogram < 0
+                    ? "Negative momentum"
+                    : "Neutral momentum"
+        ]);
     }
+
+    if (adx) {
+        rows.push([
+            "ADX",
+            adx.adx >= 25
+                ? "Trend strength elevated"
+                : "Trend strength weak"
+        ]);
+    }
+
+    if (st) {
+        rows.push([
+            "Supertrend",
+            st.trend === 1 ? "Bullish" : "Bearish"
+        ]);
+    }
+
+    container.innerHTML = `
+        <div class="grid two">
+            ${rows.map(row => `
+                <div class="score-row">
+                    <span>${row[0]}</span>
+                    <span class="pill">${row[1]}</span>
+                </div>
+            `).join("")}
+        </div>
+        <p class="sub" style="margin-top:12px">
+            Last candle close: ${latest.close.toFixed(2)}.
+            Interpretations are indicator readings, not trade instructions.
+        </p>
+    `;
 }
 
 // ======================================================
@@ -1203,18 +1908,20 @@ function attachChartEvents() {
     if (!symbol || !timeframe || !refresh) return;
 
     symbol.onchange = loadHistoricalChart;
-
     timeframe.onchange = loadHistoricalChart;
-
     refresh.onclick = loadHistoricalChart;
 
     [
         "show-ema9",
         "show-ema20",
-        "show-ema50"
+        "show-ema50",
+        "show-ema200",
+        "show-supertrend",
+        "show-bollinger"
     ].forEach(id => {
 
-        const element = document.getElementById(id);
+        const element =
+            document.getElementById(id);
 
         if (element) {
             element.onchange = updateEMAVisibility;
@@ -1404,7 +2111,7 @@ async function loadFyersQuotes() {
 
                 if (detail) {
                     detail.textContent =
-                        "FYERS · Live quote";
+                        "FYERS · Quote snapshot";
                 }
 
             });
@@ -1416,7 +2123,7 @@ async function loadFyersQuotes() {
 
         if (status) {
             status.innerHTML =
-                "<i></i> Market data: FYERS LIVE";
+                "<i></i> Market data: FYERS CONNECTED";
         }
 
     } catch (error) {
